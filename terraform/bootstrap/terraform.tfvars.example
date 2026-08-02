@@ -1,0 +1,7 @@
+subscription_id                    = "00000000-0000-0000-0000-000000000000"
+github_actions_principal_object_id = "00000000-0000-0000-0000-000000000000"
+
+location               = "centralus"
+resource_group_name    = "travel-planner-tfstate-rg"
+storage_account_prefix = "tptfstate"
+container_name          = "tfstate"

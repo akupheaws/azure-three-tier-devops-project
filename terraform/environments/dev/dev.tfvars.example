@@ -1,0 +1,22 @@
+subscription_id                    = "00000000-0000-0000-0000-000000000000"
+github_actions_principal_object_id = "00000000-0000-0000-0000-000000000000"
+
+project_name        = "travel-planner"
+environment         = "dev"
+location            = "centralus"
+static_web_app_location = "centralus"
+resource_group_name = "travel-planner-dev-rg"
+
+sql_database_name        = "TravelPlannerDB"
+sql_administrator_login  = "sqladmin"
+sql_database_sku         = "Basic"
+sql_database_max_size_gb = 2
+
+app_service_sku  = "B1"
+node_version     = "24-lts"
+static_web_app_sku = "Free"
+
+tags = {
+  cost_center = "portfolio"
+  project     = "travel-itinerary-planner"
+}
