@@ -8,6 +8,11 @@ variable "github_actions_principal_object_id" {
   type        = string
 }
 
+variable "terraform_principal_object_id" {
+  description = "Object ID of the administrator who runs Terraform locally."
+  type        = string
+}
+
 variable "project_name" {
   description = "Short project name used in Azure resource naming."
   type        = string
@@ -103,3 +108,4 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+

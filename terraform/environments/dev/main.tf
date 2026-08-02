@@ -83,7 +83,7 @@ module "key_vault" {
   resource_group_name                = module.resource_group.name
   location                           = module.resource_group.location
   tenant_id                          = data.azurerm_client_config.current.tenant_id
-  terraform_principal_object_id      = data.azurerm_client_config.current.object_id
+  terraform_principal_object_id      = var.terraform_principal_object_id
   github_actions_principal_object_id = var.github_actions_principal_object_id
   sql_administrator_password         = module.sql_database.administrator_password
   purge_protection_enabled           = var.key_vault_purge_protection_enabled
