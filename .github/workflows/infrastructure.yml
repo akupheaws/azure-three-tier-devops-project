@@ -48,6 +48,7 @@ env:
 
   TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
   TF_VAR_github_actions_principal_object_id: ${{ vars.AZURE_PRINCIPAL_OBJECT_ID }}
+  TF_VAR_terraform_principal_object_id: ${{ vars.AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID }}
 
 jobs:
   terraform:
@@ -104,6 +105,7 @@ jobs:
             -var-file="dev.tfvars.example" \
             -var="subscription_id=${TF_VAR_subscription_id}" \
             -var="github_actions_principal_object_id=${TF_VAR_github_actions_principal_object_id}" \
+            -var="terraform_principal_object_id=${TF_VAR_terraform_principal_object_id}" \
             -out=tfplan
 
       - name: Apply Terraform plan
@@ -123,6 +125,7 @@ jobs:
             -var-file="dev.tfvars.example" \
             -var="subscription_id=${TF_VAR_subscription_id}" \
             -var="github_actions_principal_object_id=${TF_VAR_github_actions_principal_object_id}" \
+            -var="terraform_principal_object_id=${TF_VAR_terraform_principal_object_id}" \
             -out=destroy.tfplan
 
           terraform apply -auto-approve destroy.tfplan
