@@ -1,0 +1,128 @@
+name: 01 Terraform Infrastructure
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "terraform/**"
+      - ".github/workflows/infrastructure.yml"
+
+  push:
+    branches:
+      - main
+    paths:
+      - "terraform/**"
+      - ".github/workflows/infrastructure.yml"
+
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Terraform operation
+        required: true
+        default: plan
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: travel-planner-dev-infrastructure
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.15.8"
+  TF_WORKING_DIR: terraform/environments/dev
+  TF_IN_AUTOMATION: "true"
+
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_github_actions_principal_object_id: ${{ vars.AZURE_PRINCIPAL_OBJECT_ID }}
+
+jobs:
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    environment: infrastructure
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Authenticate to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive ../..
+
+      - name: Initialize Terraform
+        run: |
+          terraform init -reconfigure \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}" \
+            -backend-config="key=${{ vars.TFSTATE_KEY }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: Validate Terraform
+        run: terraform validate
+
+      - name: Create Terraform plan
+        if: >-
+          github.event_name != 'workflow_dispatch' ||
+          inputs.operation == 'plan' ||
+          inputs.operation == 'apply'
+        run: |
+          terraform plan \
+            -lock-timeout=5m \
+            -var-file="dev.tfvars.example" \
+            -var="subscription_id=${TF_VAR_subscription_id}" \
+            -var="github_actions_principal_object_id=${TF_VAR_github_actions_principal_object_id}" \
+            -out=tfplan
+
+      - name: Apply Terraform plan
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          inputs.operation == 'apply'
+        run: terraform apply -auto-approve tfplan
+
+      - name: Destroy infrastructure
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          inputs.operation == 'destroy'
+        run: |
+          terraform plan \
+            -destroy \
+            -lock-timeout=5m \
+            -var-file="dev.tfvars.example" \
+            -var="subscription_id=${TF_VAR_subscription_id}" \
+            -var="github_actions_principal_object_id=${TF_VAR_github_actions_principal_object_id}" \
+            -out=destroy.tfplan
+
+          terraform apply -auto-approve destroy.tfplan
