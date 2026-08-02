@@ -1,0 +1,248 @@
+name: 02 Application Deployment
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/application-deployment.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: travel-planner-dev-application
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.15.8"
+  TF_WORKING_DIR: terraform/environments/dev
+  NODE_VERSION: "24"
+
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  deploy:
+    name: Deploy Application
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Authenticate to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Initialize Terraform state
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform init -reconfigure \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}" \
+            -backend-config="key=${{ vars.TFSTATE_KEY }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: Read infrastructure outputs
+        id: infrastructure
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          echo "resource_group=$(terraform output -raw resource_group_name)" >> "$GITHUB_OUTPUT"
+          echo "backend_app=$(terraform output -raw backend_web_app_name)" >> "$GITHUB_OUTPUT"
+          echo "backend_url=$(terraform output -raw backend_url)" >> "$GITHUB_OUTPUT"
+          echo "backend_health_url=$(terraform output -raw backend_health_url)" >> "$GITHUB_OUTPUT"
+          echo "frontend_app=$(terraform output -raw frontend_static_web_app_name)" >> "$GITHUB_OUTPUT"
+          echo "frontend_url=$(terraform output -raw frontend_url)" >> "$GITHUB_OUTPUT"
+          echo "sql_server=$(terraform output -raw sql_server_name)" >> "$GITHUB_OUTPUT"
+          echo "sql_server_fqdn=$(terraform output -raw sql_server_fqdn)" >> "$GITHUB_OUTPUT"
+          echo "sql_database=$(terraform output -raw sql_database_name)" >> "$GITHUB_OUTPUT"
+          echo "sql_user=$(terraform output -raw sql_administrator_login)" >> "$GITHUB_OUTPUT"
+          echo "key_vault=$(terraform output -raw key_vault_name)" >> "$GITHUB_OUTPUT"
+          echo "sql_secret=$(terraform output -raw sql_password_secret_name)" >> "$GITHUB_OUTPUT"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Retrieve SQL password
+        run: |
+          SQL_PASSWORD=$(az keyvault secret show \
+            --vault-name "${{ steps.infrastructure.outputs.key_vault }}" \
+            --name "${{ steps.infrastructure.outputs.sql_secret }}" \
+            --query value \
+            --output tsv)
+
+          if [[ -z "$SQL_PASSWORD" ]]; then
+            echo "Failed to retrieve the SQL password from Key Vault."
+            exit 1
+          fi
+
+          echo "::add-mask::$SQL_PASSWORD"
+          echo "DB_PASSWORD=$SQL_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Allow GitHub runner through SQL firewall
+        run: |
+          RUNNER_IP=$(curl -fsSL https://api.ipify.org)
+          FIREWALL_RULE="github-actions-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          az sql server firewall-rule create \
+            --resource-group "${{ steps.infrastructure.outputs.resource_group }}" \
+            --server "${{ steps.infrastructure.outputs.sql_server }}" \
+            --name "$FIREWALL_RULE" \
+            --start-ip-address "$RUNNER_IP" \
+            --end-ip-address "$RUNNER_IP" \
+            --output none
+
+          echo "SQL_FIREWALL_RULE=$FIREWALL_RULE" >> "$GITHUB_ENV"
+          sleep 15
+
+      - name: Apply database schema
+        working-directory: backend
+        env:
+          DB_SERVER: ${{ steps.infrastructure.outputs.sql_server_fqdn }}
+          DB_USER: ${{ steps.infrastructure.outputs.sql_user }}
+          DB_PASSWORD: ${{ env.DB_PASSWORD }}
+          DB_NAME: ${{ steps.infrastructure.outputs.sql_database }}
+          DB_PORT: "1433"
+        run: npm run db:migrate
+
+      - name: Remove temporary SQL firewall rule
+        if: always()
+        run: |
+          if [[ -n "${SQL_FIREWALL_RULE:-}" ]]; then
+            az sql server firewall-rule delete \
+              --resource-group "${{ steps.infrastructure.outputs.resource_group }}" \
+              --server "${{ steps.infrastructure.outputs.sql_server }}" \
+              --name "$SQL_FIREWALL_RULE" \
+              --output none || true
+          fi
+
+      - name: Package backend application
+        working-directory: backend
+        run: |
+          npm prune --omit=dev
+
+          zip -r "$RUNNER_TEMP/backend.zip" . \
+            -x ".env" \
+            -x ".env.*" \
+            -x "*.git*"
+
+      - name: Deploy backend to Azure App Service
+        run: |
+          az webapp deploy \
+            --resource-group "${{ steps.infrastructure.outputs.resource_group }}" \
+            --name "${{ steps.infrastructure.outputs.backend_app }}" \
+            --src-path "$RUNNER_TEMP/backend.zip" \
+            --type zip \
+            --clean true \
+            --restart true
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          VITE_API_URL: ${{ steps.infrastructure.outputs.backend_url }}
+        run: npm run build
+
+      - name: Retrieve Static Web App deployment token
+        run: |
+          SWA_TOKEN=$(az staticwebapp secrets list \
+            --name "${{ steps.infrastructure.outputs.frontend_app }}" \
+            --resource-group "${{ steps.infrastructure.outputs.resource_group }}" \
+            --query properties.apiKey \
+            --output tsv)
+
+          if [[ -z "$SWA_TOKEN" ]]; then
+            echo "Failed to retrieve the Static Web App deployment token."
+            exit 1
+          fi
+
+          echo "::add-mask::$SWA_TOKEN"
+          echo "SWA_DEPLOYMENT_TOKEN=$SWA_TOKEN" >> "$GITHUB_ENV"
+
+      - name: Deploy frontend to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ env.SWA_DEPLOYMENT_TOKEN }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: frontend/dist
+          output_location: ""
+          skip_app_build: true
+          skip_api_build: true
+
+      - name: Verify backend health
+        run: |
+          HEALTH_URL="${{ steps.infrastructure.outputs.backend_health_url }}"
+
+          for attempt in {1..30}; do
+            echo "Backend health check attempt ${attempt}..."
+
+            if curl --fail --silent --show-error "$HEALTH_URL"; then
+              echo
+              echo "Backend health check succeeded."
+              exit 0
+            fi
+
+            sleep 10
+          done
+
+          echo "Backend health check failed."
+          exit 1
+
+      - name: Verify frontend
+        run: |
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            "${{ steps.infrastructure.outputs.frontend_url }}" \
+            --output /dev/null
+
+          echo "Frontend verification succeeded."
+
+      - name: Deployment summary
+        run: |
+          {
+            echo "## Application deployment completed"
+            echo
+            echo "Backend: ${{ steps.infrastructure.outputs.backend_url }}"
+            echo
+            echo "Health: ${{ steps.infrastructure.outputs.backend_health_url }}"
+            echo
+            echo "Frontend: ${{ steps.infrastructure.outputs.frontend_url }}"
+          } >> "$GITHUB_STEP_SUMMARY"
