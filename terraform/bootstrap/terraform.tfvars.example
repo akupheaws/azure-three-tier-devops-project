@@ -1,5 +1,5 @@
-subscription_id                    = "00000000-0000-0000-0000-000000000000"
-github_actions_principal_object_id = "00000000-0000-0000-0000-000000000000"
+subscription_id                    = "f9d3a50d-5579-424f-adb3-f1992f14a993"
+github_actions_principal_object_id = "94c64903-bfa3-4030-b961-6e0815d1e4c9"
 
 location               = "centralus"
 resource_group_name    = "travel-planner-tfstate-rg"
