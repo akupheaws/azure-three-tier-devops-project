@@ -165,7 +165,9 @@ jobs:
             --src-path "$RUNNER_TEMP/backend.zip" \
             --type zip \
             --clean true \
-            --restart true
+            --restart true \
+            --track-status false \
+            --timeout 600000
 
       - name: Install frontend dependencies
         working-directory: frontend
