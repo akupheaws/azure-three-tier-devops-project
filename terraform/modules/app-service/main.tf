@@ -44,16 +44,16 @@ resource "azurerm_linux_web_app" "this" {
   }
 
   app_settings = {
-    DB_SERVER                                  = var.db_server
-    DB_USER                                    = var.db_user
-    DB_PASSWORD                                = "@Microsoft.KeyVault(SecretUri=${var.db_password_secret_uri})"
-    DB_NAME                                    = var.db_name
-    DB_PORT                                    = "1433"
-    NODE_ENV                                   = "production"
-    ALLOWED_ORIGIN                             = trimsuffix(var.allowed_origin, "/")
-    SCM_DO_BUILD_DURING_DEPLOYMENT             = "false"
-    WEBSITE_RUN_FROM_PACKAGE                   = "1"
-    WEBSITE_HEALTHCHECK_MAXPINGFAILURES        = "3"
+    DB_SERVER                      = var.db_server
+    DB_USER                        = var.db_user
+    DB_PASSWORD                    = "@Microsoft.KeyVault(SecretUri=${var.db_password_secret_uri})"
+    DB_NAME                        = var.db_name
+    DB_PORT                        = "1433"
+    NODE_ENV                       = "production"
+    ALLOWED_ORIGIN                 = trimsuffix(var.allowed_origin, "/")
+    SCM_DO_BUILD_DURING_DEPLOYMENT = "false"
+    WEBSITE_RUN_FROM_PACKAGE       = "1"
+
     APPLICATIONINSIGHTS_CONNECTION_STRING      = var.application_insights_connection_string
     ApplicationInsightsAgent_EXTENSION_VERSION = "~3"
   }

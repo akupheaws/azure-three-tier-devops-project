@@ -23,30 +23,46 @@ resource "azurerm_key_vault" "this" {
   })
 }
 
-locals {
-  principal_ids = distinct([
-    var.terraform_principal_object_id,
-    var.github_actions_principal_object_id,
-    azurerm_user_assigned_identity.backend.principal_id,
-  ])
+resource "azurerm_key_vault_access_policy" "terraform" {
+  key_vault_id = azurerm_key_vault.this.id
+  tenant_id    = var.tenant_id
+  object_id    = var.terraform_principal_object_id
 
-  secret_permissions = {
-    for principal_id in local.principal_ids : principal_id => (
-      principal_id == var.terraform_principal_object_id
-      ? ["Get", "List", "Set", "Delete", "Recover", "Purge"]
-      : ["Get", "List"]
-    )
-  }
+  secret_permissions = [
+    "Get",
+    "List",
+    "Set",
+    "Delete",
+    "Recover",
+    "Purge"
+  ]
 }
 
-resource "azurerm_key_vault_access_policy" "principal" {
-  for_each = local.secret_permissions
+resource "azurerm_key_vault_access_policy" "github_actions" {
+  count = (
+    var.github_actions_principal_object_id ==
+    var.terraform_principal_object_id
+  ) ? 0 : 1
 
   key_vault_id = azurerm_key_vault.this.id
   tenant_id    = var.tenant_id
-  object_id    = each.key
+  object_id    = var.github_actions_principal_object_id
 
-  secret_permissions = each.value
+  secret_permissions = [
+    "Get",
+    "List"
+  ]
+}
+
+resource "azurerm_key_vault_access_policy" "backend" {
+  key_vault_id = azurerm_key_vault.this.id
+  tenant_id    = var.tenant_id
+  object_id    = azurerm_user_assigned_identity.backend.principal_id
+
+  secret_permissions = [
+    "Get",
+    "List"
+  ]
 }
 
 resource "azurerm_key_vault_secret" "sql_administrator_password" {
@@ -55,5 +71,9 @@ resource "azurerm_key_vault_secret" "sql_administrator_password" {
   key_vault_id = azurerm_key_vault.this.id
   content_type = "Azure SQL administrator password"
 
-  depends_on = [azurerm_key_vault_access_policy.principal]
+  depends_on = [
+    azurerm_key_vault_access_policy.terraform,
+    azurerm_key_vault_access_policy.github_actions,
+    azurerm_key_vault_access_policy.backend
+  ]
 }
